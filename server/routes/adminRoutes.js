@@ -488,4 +488,270 @@ router.delete("/offers/:id", async (req, res) => {
 });
 
 
+// ============================================================
+// ADMIN CUSTOMER MANAGEMENT
+// Add these routes before: module.exports = router;
+// ============================================================
+
+// GET: All customers + overview statistics
+router.get("/customers", async (req, res) => {
+  try {
+    
+const [statsRows] = await db.query(`
+  SELECT
+    (SELECT COUNT(*)
+     FROM users
+     WHERE role = 'customer') AS totalCustomers,
+
+    (SELECT COUNT(*)
+     FROM users
+     WHERE role = 'customer'
+     AND YEAR(created_at) = YEAR(CURRENT_DATE())
+     AND MONTH(created_at) = MONTH(CURRENT_DATE())) AS newThisMonth,
+
+    (SELECT COUNT(*)
+     FROM users
+     WHERE role = 'admin') AS totalAdmins,
+
+    (SELECT COUNT(DISTINCT user_id)
+     FROM orders) AS customersWithOrders,
+
+    (SELECT COUNT(*)
+     FROM users
+     WHERE role = 'customer'
+     AND account_status = 'blocked') AS blockedCustomers
+`);
+
+
+   
+const [customers] = await db.query(`
+  SELECT
+    u.id,
+    u.name,
+    u.email,
+    u.phone,
+    u.role,
+    u.account_status,
+    u.created_at,
+    COUNT(DISTINCT o.id) AS total_orders,
+    COALESCE(SUM(o.total_amount), 0) AS total_spent
+
+  FROM users u
+
+  LEFT JOIN orders o
+    ON o.user_id = u.id
+
+  WHERE u.role IN ('customer', 'admin')
+
+  GROUP BY
+    u.id,
+    u.name,
+    u.email,
+    u.phone,
+    u.role,
+    u.account_status,
+    u.created_at
+
+  ORDER BY u.created_at DESC, u.id DESC
+`);
+
+
+    return res.json({
+      success: true,
+
+stats: {
+  totalCustomers: Number(statsRows[0].totalCustomers || 0),
+  newThisMonth: Number(statsRows[0].newThisMonth || 0),
+  totalAdmins: Number(statsRows[0].totalAdmins || 0),
+  customersWithOrders: Number(statsRows[0].customersWithOrders || 0),
+  blockedCustomers: Number(statsRows[0].blockedCustomers || 0),
+},
+
+
+      customers,
+    });
+
+  } catch (error) {
+    console.error("ADMIN CUSTOMERS ERROR:", error);
+
+    return res.status(500).json({
+      success: false,
+      message: "Failed to load customer records.",
+    });
+  }
+});
+
+
+// GET: Single customer details + addresses + latest orders
+router.get("/customers/:id", async (req, res) => {
+  try {
+    const customerId = Number(req.params.id);
+
+    if (!Number.isInteger(customerId) || customerId <= 0) {
+      return res.status(400).json({
+        success: false,
+        message: "Invalid customer ID.",
+      });
+    }
+
+  // Customer information
+const [users] = await db.query(
+  `SELECT
+     id,
+     name,
+     email,
+     phone,
+     role,
+     account_status,
+     created_at
+   FROM users
+   WHERE id = ?
+   LIMIT 1`,
+  [customerId]
+);
+    if (!users.length) {
+      return res.status(404).json({
+        success: false,
+        message: "Customer not found.",
+      });
+    }
+
+    // Order statistics
+    const [orderStats] = await db.query(
+      `SELECT
+         COUNT(*) AS total_orders,
+         COALESCE(SUM(total_amount), 0) AS total_spent
+       FROM orders
+       WHERE user_id = ?`,
+      [customerId]
+    );
+
+    // Saved addresses
+    const [addresses] = await db.query(
+      `SELECT
+         id,
+         label,
+         recipient_name,
+         phone,
+         address_line,
+         area,
+         city,
+         postal_code,
+         landmark,
+         is_default,
+         created_at
+       FROM customer_addresses
+       WHERE user_id = ?
+       ORDER BY is_default DESC, created_at DESC`,
+      [customerId]
+    );
+
+    // Latest 10 orders
+    const [orders] = await db.query(
+      `SELECT
+         id,
+         total_amount,
+         order_status,
+         payment_status,
+         created_at
+       FROM orders
+       WHERE user_id = ?
+       ORDER BY created_at DESC
+       LIMIT 10`,
+      [customerId]
+    );
+
+    return res.json({
+      success: true,
+
+      customer: {
+        ...users[0],
+
+        total_orders: Number(orderStats[0].total_orders || 0),
+        total_spent: Number(orderStats[0].total_spent || 0),
+
+        addresses,
+        orders,
+      },
+    });
+
+  } catch (error) {
+    console.error("ADMIN CUSTOMER DETAILS ERROR:", error);
+
+    return res.status(500).json({
+      success: false,
+      message: "Failed to load customer details.",
+    });
+  }
+});
+
+
+// ============================================================
+// PATCH: Block / Unblock Customer
+// ============================================================
+
+router.patch("/customers/:id/status", async (req, res) => {
+  try {
+    const customerId = Number(req.params.id);
+    const { account_status } = req.body;
+
+    if (!customerId || !Number.isInteger(customerId)) {
+      return res.status(400).json({
+        success: false,
+        message: "Invalid customer ID.",
+      });
+    }
+
+    if (!["active", "blocked"].includes(account_status)) {
+      return res.status(400).json({
+        success: false,
+        message: "Invalid account status.",
+      });
+    }
+
+    // Check customer exists
+    const [users] = await db.query(
+      "SELECT id, role FROM users WHERE id = ?",
+      [customerId]
+    );
+
+    if (users.length === 0) {
+      return res.status(404).json({
+        success: false,
+        message: "Customer not found.",
+      });
+    }
+
+    // Admin account cannot be blocked from this page
+    if (users[0].role !== "customer") {
+      return res.status(403).json({
+        success: false,
+        message: "Only customer accounts can be blocked.",
+      });
+    }
+
+    await db.query(
+      "UPDATE users SET account_status = ? WHERE id = ?",
+      [account_status, customerId]
+    );
+
+    return res.json({
+      success: true,
+      message:
+        account_status === "blocked"
+          ? "Customer has been blocked successfully."
+          : "Customer has been unblocked successfully.",
+      account_status,
+    });
+
+  } catch (error) {
+    console.error("CUSTOMER STATUS UPDATE ERROR:", error);
+
+    return res.status(500).json({
+      success: false,
+      message: "Failed to update customer status.",
+    });
+  }
+});
+
 module.exports = router;
