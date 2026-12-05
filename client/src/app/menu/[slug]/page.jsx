@@ -259,25 +259,35 @@ export default function CategoryPage() {
   };
 
   // Add food to cart using the real database food ID
-  const handleAddToCart = (food) => {
-    if (
-      Number(food.is_available) !== 1 &&
-      food.is_available !== true
-    ) {
-      showToast("This food is currently unavailable");
-      return;
-    }
+ 
+const handleAddToCart = (food) => {
+  console.log("FOOD OBJECT FROM DATABASE:", food);
+  console.log("FOOD ID:", food.id);
+  console.log("FOOD ID TYPE:", typeof food.id);
 
-    addToCart({
-      id: food.id,
-      name: food.name,
-      price: Number(food.price),
-      image: food.image_url || "",
-      category: category?.name || "Homemade Food",
-    });
+  if (
+    Number(food.is_available) !== 1 &&
+    food.is_available !== true
+  ) {
+    showToast("This food is currently unavailable");
+    return;
+  }
 
-    showToast(`${food.name} added to cart`);
-  };
+  const added = addToCart({
+    id: food.id,
+    name: food.name,
+    price: Number(food.price),
+    image: food.image_url || "",
+    category: category?.name || "Homemade Food",
+  });
+
+  if (!added) {
+    showToast("Invalid food ID. Please try again.");
+    return;
+  }
+
+  showToast(`${food.name} added to cart`);
+};
 
   const money = (value) =>
     `৳${Number(value || 0).toLocaleString("en-BD")}`;

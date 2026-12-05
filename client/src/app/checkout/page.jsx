@@ -1,6 +1,6 @@
 "use client";
 
-import { useMemo, useState } from "react";
+import {useEffect, useMemo, useState } from "react";
 import Link from "next/link";
 import {
   FiArrowLeft,
@@ -21,49 +21,24 @@ const DELIVERY_FEE = 60;
 
 const paymentMethods = [
   {
-    id: "bkash",
-    name: "bKash",
-    description: "Pay securely with bKash",
-    icon: "/payment-icon/bkash.png",
-    gradient: "from-[#C2185B] to-[#E91E63]",
-    softBg: "bg-[#FCE4EC]",
-  },
-  {
-    id: "nagad",
-    name: "Nagad",
-    description: "Pay securely with Nagad",
-    icon: "/payment-icon/nagad.png",
-    gradient: "from-[#E65100] to-[#FF9800]",
-    softBg: "bg-[#FFF3E0]",
-  },
-  {
-    id: "rocket",
-    name: "Rocket",
-    description: "Pay using Rocket",
-    icon: "/payment-icon/rocket.png",
-    gradient: "from-[#512DA8] to-[#7E57C2]",
-    softBg: "bg-[#EDE7F6]",
-  },
-  {
     id: "card",
     name: "Card Payment",
-    description: "Visa / Mastercard",
+    description: "Pay securely with Visa / Mastercard",
     icon: "/payment-icon/visa.png",
     gradient: "from-[#2C0E05] to-[#8A4F3C]",
     softBg: "bg-[#F3E3DC]",
   },
-  {
-    id: "cod",
-    name: "Cash on Delivery",
-    description: "Pay when your food arrives",
-    icon: "৳",
-    gradient: "from-[#8A6A35] to-[#C9A66B]",
-    softBg: "bg-[#FBF3E3]",
-  },
 ];
+
 export default function CheckoutPage() {
-  const [cart] = useState(() => getCart());
-  const [paymentMethod, setPaymentMethod] = useState("bkash");
+  const [cart, setCart] = useState([]);
+
+useEffect(() => {
+  setCart(getCart());
+}, []);
+
+
+ const [paymentMethod, setPaymentMethod] = useState("card");
 
   const [form, setForm] = useState({
     name: "",
@@ -74,6 +49,9 @@ export default function CheckoutPage() {
   });
 
   const [submitted, setSubmitted] = useState(false);
+
+  const [loading, setLoading] = useState(false);
+const [error, setError] = useState("");
 
   const subtotal = useMemo(() => {
     return cart.reduce(
@@ -99,13 +77,94 @@ export default function CheckoutPage() {
     }));
   };
 
-  const handleSubmit = (e) => {
-    e.preventDefault();
+ const handleSubmit = async (e) => {
+  e.preventDefault();
 
-    // Frontend demo only.
-    // Later this will connect with backend + payment gateway.
-    setSubmitted(true);
-  };
+  if (loading) return;
+
+  try {
+    setLoading(true);
+    setError("");
+
+    console.log("FULL CART:", cart);
+
+const token = localStorage.getItem("homebite-token");
+const checkoutItems = cart.map((item) => ({
+  id: Number(item.food_id ?? item.id),
+  name: item.name,
+  quantity: Number(item.quantity),
+}));
+
+console.table(checkoutItems);
+
+// Validate before sending to backend
+const invalidItems = checkoutItems.filter(
+  (item) =>
+    !Number.isInteger(item.id) ||
+    item.id <= 0 ||
+    !Number.isInteger(item.quantity) ||
+    item.quantity <= 0
+);
+
+if (invalidItems.length > 0) {
+  console.error("INVALID CART ITEMS:", invalidItems);
+
+  setError(
+    "Your cart contains invalid food information. Please remove the items and add them again."
+  );
+
+  setLoading(false);
+  return;
+}
+
+
+
+    const API_URL =
+      process.env.NEXT_PUBLIC_API_URL || "http://localhost:5000";
+
+    const response = await fetch(
+      `${API_URL}/api/stripe/create-checkout-session`,
+      {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: `Bearer ${token}`,
+        },
+        body: JSON.stringify({
+        items: checkoutItems,
+
+          deliveryAddress: [
+            form.name,
+            form.address,
+            form.area,
+            form.note ? `Note: ${form.note}` : "",
+          ]
+            .filter(Boolean)
+            .join(", "),
+
+          phone: form.phone,
+        }),
+      }
+    );
+
+    const data = await response.json();
+
+    if (!response.ok || !data.success) {
+      throw new Error(data.message || "Unable to start payment.");
+    }
+
+    if (!data.checkoutUrl) {
+      throw new Error("Stripe checkout URL was not received.");
+    }
+
+    window.location.href = data.checkoutUrl;
+
+  } catch (err) {
+    console.error("Checkout Error:", err);
+    setError(err.message || "Something went wrong. Please try again.");
+    setLoading(false);
+  }
+};
 
   if (cart.length === 0) {
     return (
@@ -717,19 +776,24 @@ export default function CheckoutPage() {
 
                 <div className="relative px-6 pb-6">
 
-                  <button
-                    type="submit"
-                    className="group flex w-full cursor-pointer items-center justify-center gap-2 rounded-xl bg-gradient-to-r from-[#D7A36D] via-[#E2BB89] to-[#EBCDAA] px-5 py-4 text-sm font-extrabold text-[#2C0E05] shadow-[0_10px_30px_rgba(0,0,0,0.22)] transition-all duration-300 hover:-translate-y-1 hover:shadow-[0_15px_35px_rgba(0,0,0,0.3)]"
-                  >
-                    {paymentMethod === "cod"
-                      ? "Place Order"
-                      : `Pay ৳${total.toFixed(0)}`}
+       {error && (
+  <div className="mb-4 rounded-xl border border-red-200 bg-red-50 p-3 text-sm text-red-700">
+    {error}
+  </div>
+)}
 
-                    <FiArrowRight
-                      size={17}
-                      className="transition-transform duration-300 group-hover:translate-x-1"
-                    />
-                  </button>
+<button
+  type="submit"
+  disabled={loading}
+  className="group flex w-full cursor-pointer items-center justify-center gap-2 rounded-xl bg-gradient-to-r from-[#D7A36D] via-[#E2BB89] to-[#EBCDAA] px-5 py-4 text-sm font-extrabold text-[#2C0E05] shadow-[0_10px_30px_rgba(0,0,0,0.22)] transition-all duration-300 hover:-translate-y-1 hover:shadow-[0_15px_35px_rgba(0,0,0,0.3)] disabled:cursor-not-allowed disabled:opacity-60"
+>
+  {loading ? "Redirecting to Stripe..." : `Pay ৳${total.toFixed(0)}`}
+
+  <FiArrowRight
+    size={17}
+    className="transition-transform duration-300 group-hover:translate-x-1"
+  />
+</button>
 
                   <div className="mt-4 flex items-center justify-center gap-2 text-center text-[11px] text-[#CDB4AA]">
 
